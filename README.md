@@ -36,7 +36,7 @@ terminal at all (cron, CI), `dnf` runs with `-y`.
 
 - Python 3.12+. On EL9 the default `python3` is 3.9: `sudo dnf install python3.12` and use `python3.12`.
 - `gpg` (installed on every Fedora/EL system), `dnf`. `rpm-build` is installed automatically when missing.
-- About 2 GiB free in `/var/tmp` during the build. It is cleaned up afterwards. The downloaded `.deb` stays in `/var/tmp/claude-desktop-rpm-cache-<uid>` until an install succeeds, so a retry after a failure skips the download.
+- About 2 GiB free in `/var/tmp` during the build. It is cleaned up afterwards. The downloaded `.deb` (about 200 MB) stays in `/tmp/claude-desktop-rpm-cache-<uid>` until an install succeeds or the machine reboots, so a retry after a failure skips the download.
 
 ## How it works
 

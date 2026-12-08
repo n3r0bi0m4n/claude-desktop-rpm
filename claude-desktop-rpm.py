@@ -66,7 +66,8 @@ ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}
 # and the RPM need a bit over 1 GB. /var/tmp, because /tmp is RAM on Fedora.
 WORK_PARENT = "/var/tmp"
 # The downloaded .deb survives a failed run here, so a retry skips the download.
-CACHE_DIR = Path(WORK_PARENT) / f"claude-desktop-rpm-cache-{os.getuid()}"
+# /tmp on purpose: it is RAM on Fedora, so the cache is gone after a reboot.
+CACHE_DIR = Path("/tmp") / f"claude-desktop-rpm-cache-{os.getuid()}"
 MIN_FREE_BYTES = 2 * 1024**3
 
 # Debian Depends, as sonames where possible so one list resolves on Fedora and EL.

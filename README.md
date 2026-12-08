@@ -42,7 +42,7 @@ terminal at all (cron, CI), `dnf` runs with `-y`.
 
 1. Downloads Anthropic's signing key and checks it is `31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE`, the
    fingerprint from the official docs.
-2. Verifies the signed `InRelease` of the apt repository and rejects it if expired (`Valid-Until`).
+2. Verifies the signed `Release` (detached `Release.gpg`) of the apt repository and rejects it if expired (`Valid-Until`).
 3. Fetches the `Packages` index by its signed SHA256 and picks the newest `claude-desktop` for your
    architecture.
 4. Compares it with the installed version. If current, stops here.

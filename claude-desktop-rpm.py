@@ -3,7 +3,7 @@
 
 Anthropic publishes Claude Desktop for Linux only as a .deb in an apt repository.
 This script downloads the newest .deb from that repository, verifies it with the
-same chain apt uses (pinned signing key -> signed InRelease -> Packages -> .deb),
+same chain apt uses (pinned signing key -> signed Release -> Packages -> .deb),
 repackages it as an RPM and installs it with dnf.
 
 Supported: Fedora, RHEL, CentOS Stream, AlmaLinux, Rocky Linux (x86_64, aarch64).
@@ -221,8 +221,8 @@ def parse_deb822(text: str) -> list[dict[str, str]]:
     return paras
 
 
-def verified_inrelease(work: Path) -> dict[str, str]:
-    """Download key and InRelease, check the signature, return the signed fields."""
+def verified_release(work: Path) -> dict[str, str]:
+    """Download key, Release and Release.gpg, check the signature, return the signed fields."""
     if not shutil.which("gpg"):
         raise Error("gpg not found; install it with `sudo dnf install gnupg2`")
     home = work / "gnupg"
@@ -237,14 +237,13 @@ def verified_inrelease(work: Path) -> dict[str, str]:
     if capture([*gpg, "--import", str(key)]).returncode != 0:
         raise Error("cannot import the signing key")
 
-    signed = work / "InRelease"
-    signed.write_bytes(fetch(f"{REPO_URL}/dists/{SUITE}/InRelease"))
-    if not signed.read_bytes().startswith(b"-----BEGIN PGP SIGNED MESSAGE-----"):
-        raise Error("InRelease is not a clearsigned file")
-    # --decrypt outputs only the signed text, so unsigned bytes around the
-    # clearsigned block can never reach the parser.
+    # The repo serves a detached signature (Release.gpg), no InRelease.
+    body = work / "Release"
+    sig = work / "Release.gpg"
+    body.write_bytes(fetch(f"{REPO_URL}/dists/{SUITE}/Release"))
+    sig.write_bytes(fetch(f"{REPO_URL}/dists/{SUITE}/Release.gpg"))
     res = subprocess.run(
-        [*gpg, "--trust-model", "always", "--status-fd", "2", "--decrypt", str(signed)],
+        [*gpg, "--trust-model", "always", "--status-fd", "2", "--verify", str(sig), str(body)],
         capture_output=True,
     )
     status = res.stderr.decode(errors="replace").splitlines()
@@ -254,8 +253,8 @@ def verified_inrelease(work: Path) -> dict[str, str]:
     good = any(l.startswith("[GNUPG:] GOODSIG ") for l in status)
     bad = any(l.split()[1:2] in (["BADSIG"], ["EXPKEYSIG"], ["REVKEYSIG"]) for l in status)
     if res.returncode != 0 or not (valid and good) or bad:
-        raise Error("InRelease signature is not valid; refusing to continue")
-    release = parse_deb822(res.stdout.decode())[0]
+        raise Error("Release signature is not valid; refusing to continue")
+    release = parse_deb822(body.read_text())[0]
 
     until = release.get("Valid-Until")
     if until:
@@ -275,7 +274,7 @@ def signed_hash(release: dict[str, str], path: str) -> tuple[str, int]:
         parts = line.split()
         if len(parts) == 3 and parts[2] == path:
             return parts[0], int(parts[1])
-    raise Error(f"{path} is not listed in the signed InRelease")
+    raise Error(f"{path} is not listed in the signed Release")
 
 
 VERSION_RE = re.compile(r"\d+(\.\d+)*")
@@ -288,11 +287,11 @@ def version_key(v: str) -> tuple[int, ...]:
 def latest_package(work: Path, release: dict[str, str], deb_arch: str) -> dict[str, str]:
     path = f"{COMPONENT}/binary-{deb_arch}/Packages"
     sha, size = signed_hash(release, path)
-    # by-hash: immune to the index changing between InRelease and Packages.
+    # by-hash: immune to the index changing between Release and Packages.
     url = f"{REPO_URL}/dists/{SUITE}/{COMPONENT}/binary-{deb_arch}/by-hash/SHA256/{sha}"
     data = fetch(url)
     if len(data) != size or hashlib.sha256(data).hexdigest() != sha:
-        raise Error("Packages index does not match the signed InRelease")
+        raise Error("Packages index does not match the signed Release")
     pkgs = [
         p for p in parse_deb822(data.decode())
         if p.get("Package") == NAME and p.get("Architecture") == deb_arch
@@ -498,7 +497,7 @@ def cmd_install() -> None:
     with tempfile.TemporaryDirectory(prefix="claude-desktop-rpm-", dir=WORK_PARENT) as tmp:
         work = Path(tmp)
         log("checking the repository signature")
-        release = verified_inrelease(work)
+        release = verified_release(work)
         pkg = latest_package(work, release, ARCHES[arch])
         version = pkg["Version"]
 

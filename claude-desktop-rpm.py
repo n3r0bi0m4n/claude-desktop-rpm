@@ -42,6 +42,7 @@ import platform
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -64,6 +65,8 @@ ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}
 # The deb is ~180 MB and unpacks to ~600 MB; staging, build root (hardlinks)
 # and the RPM need a bit over 1 GB. /var/tmp, because /tmp is RAM on Fedora.
 WORK_PARENT = "/var/tmp"
+# The downloaded .deb survives a failed run here, so a retry skips the download.
+CACHE_DIR = Path(WORK_PARENT) / f"claude-desktop-rpm-cache-{os.getuid()}"
 MIN_FREE_BYTES = 2 * 1024**3
 
 # Debian Depends, as sonames where possible so one list resolves on Fedora and EL.
@@ -199,6 +202,32 @@ def download(url: str, dest: Path, size: int, sha256: str) -> None:
         print(file=sys.stderr)
     if done != size or h.hexdigest() != sha256:
         raise Error(f"{dest.name}: size or SHA256 does not match the signed index")
+
+
+def cached_deb(pkg: dict[str, str]) -> Path:
+    """The verified .deb of pkg: from the cache when it still matches the signed
+    index, else downloaded into the cache first."""
+    CACHE_DIR.mkdir(mode=0o700, exist_ok=True)
+    st = CACHE_DIR.lstat()  # /var/tmp is shared: the directory must be ours
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        raise Error(f"{CACHE_DIR} is not a directory owned by you; remove it and retry")
+    deb = CACHE_DIR / Path(pkg["Filename"]).name
+    size, sha = int(pkg["Size"]), pkg["SHA256"]
+    if deb.is_file() and deb.stat().st_size == size:
+        h = hashlib.sha256()
+        with open(deb, "rb") as f:
+            while chunk := f.read(1 << 20):
+                h.update(chunk)
+        if h.hexdigest() == sha:
+            log(f"using cached {deb.name}")
+            return deb
+    for old in CACHE_DIR.iterdir():
+        old.unlink()
+    log(f"downloading {deb.name}")
+    part = deb.with_name(deb.name + ".part")
+    download(f"{REPO_URL}/{pkg['Filename']}", part, size, sha)
+    part.rename(deb)
+    return deb
 
 
 # --- apt repository -----------------------------------------------------------
@@ -506,15 +535,12 @@ def cmd_install() -> None:
             return
         log(f"{'updating ' + current[0] + ' -> ' if current else 'installing '}{version}")
 
-        deb = work / Path(pkg["Filename"]).name
-        log(f"downloading {deb.name}")
-        download(f"{REPO_URL}/{pkg['Filename']}", deb, int(pkg["Size"]), pkg["SHA256"])
+        deb = cached_deb(pkg)
 
         log("unpacking")
         stage = work / "stage"
         stage.mkdir()
         extract_deb_data(deb, stage)
-        deb.unlink()
         stage_tree(stage)
 
         log("building the RPM (takes a minute)")
@@ -522,6 +548,7 @@ def cmd_install() -> None:
         shutil.rmtree(stage)
 
         dnf(["install", str(rpm)])
+    shutil.rmtree(CACHE_DIR, ignore_errors=True)
     log(f"{NAME} {version} installed; launch Claude from the app menu or run `claude-desktop`")
     cowork_hints()
 
